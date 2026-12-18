@@ -11,10 +11,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        country: [ru]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,12 +20,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build GTFS for ${{ matrix.country }}
-        run: python3 build_gtfs.py --country ${{ matrix.country }}
+      - name: Build GTFS feeds grouped by timezone
+        run: python3 build_gtfs.py --country ru --group-by-tz
 
-      - name: Publish Release Asset
+      - name: Publish Release Assets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Bustime GTFS (latest)
-          files: bustime_${{ matrix.country }}_gtfs.zip
+          files: bustime_*.zip

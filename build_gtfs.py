@@ -4,6 +4,7 @@ import csv
 import json
 import math
 import os
+import re
 import tempfile
 import time
 import urllib.request
@@ -59,46 +60,10 @@ def fetch_json(url, retries=3, timeout=30):
                 time.sleep(2 * attempt)
     raise last_err
 
-def main():
-    parser = argparse.ArgumentParser(description="Export static Bustime dumps to GTFS.")
-    parser.add_argument(
-        "--country",
-        default="ru",
-        help="Country code from countries_with_places API (default: ru)",
-    )
-    parser.add_argument(
-        "--limit",
-        type=int,
-        default=None,
-        help="Limit number of cities (useful for testing)",
-    )
-    parser.add_argument(
-        "--output",
-        default=None,
-        help="Output zip path (default: bustime_<country>_gtfs.zip)",
-    )
-    args = parser.parse_args()
+def sanitize_slug(name):
+    return re.sub(r'[^a-zA-Z0-9_-]', '_', name.lower())
 
-    country_code = args.country.lower().strip()
-    output_zip = args.output or f"bustime_{country_code}_gtfs.zip"
-
-    print(f"Fetching city list for '{country_code}'...")
-    all_data = fetch_json(CITIES_URL)
-    country_block = all_data.get(country_code)
-    if not country_block:
-        available = ", ".join(sorted(all_data.keys()))
-        raise SystemExit(f"Country '{country_code}' not found. Available: {available}")
-
-    feed_lang = country_block.get("language") or country_code
-    cities = [
-        c for c in country_block.get("cities", [])
-        if c.get("buses_count", 0) > 0 and c.get("stops_count", 0) > 0
-    ]
-    print(f"Found {len(cities)} cities with buses and stops in '{country_code}'.")
-    if args.limit:
-        cities = cities[:args.limit]
-        print(f"Test mode: processing first {args.limit} cities.")
-
+def process_city_group(country_code, tz_name, cities, output_zip, feed_lang):
     today = datetime.now()
     start_date = today.strftime("%Y%m%d")
     end_date = (today + timedelta(days=90)).strftime("%Y%m%d")
@@ -137,12 +102,11 @@ def main():
             writers["trips.txt"].writerow(["route_id", "service_id", "trip_id", "direction_id", "shape_id"])
             writers["stop_times.txt"].writerow(["trip_id", "arrival_time", "departure_time", "stop_id", "stop_sequence"])
             writers["feed_info.txt"].writerow(["feed_publisher_name", "feed_publisher_url", "feed_lang", "feed_start_date", "feed_end_date", "feed_version"])
-            writers["feed_info.txt"].writerow(["Bustime GTFS Export", "https://busti.me/", feed_lang, start_date, end_date, start_date])
+            writers["feed_info.txt"].writerow([f"Bustime GTFS ({tz_name})", "https://busti.me/", feed_lang, start_date, end_date, start_date])
 
             for idx_c, c in enumerate(cities, 1):
                 cid = c["id"]
                 dump_ver = c.get("dump_version", 0)
-                tz = c.get("timezone") or "UTC"
                 name = c.get("name", str(cid))
                 url = DUMP_URL_TPL.format(city_id=cid, dump_ver=dump_ver)
 
@@ -158,7 +122,6 @@ def main():
 
                 trips_raw = data.get("trip", [])
                 if not trips_raw:
-                    print(f"[{idx_c}/{len(cities)}] {name} ({cid}): no trips, skipped")
                     continue
 
                 # Agency
@@ -169,10 +132,10 @@ def main():
                     a_url = clean_text(row[col("busprovider", "www")]) or "https://busti.me/"
                     if not a_url.startswith("http"):
                         a_url = "https://" + a_url
-                    writers["agency.txt"].writerow([a_id, a_name, a_url, tz])
+                    writers["agency.txt"].writerow([a_id, a_name, a_url, tz_name])
                     agency_ids.add(a_id)
                 fallback_agency = f"{cid}_default"
-                writers["agency.txt"].writerow([fallback_agency, f"Bustime {name}", "https://busti.me/", tz])
+                writers["agency.txt"].writerow([fallback_agency, f"Bustime {clean_text(name)}", "https://busti.me/", tz_name])
 
                 # Stops
                 stops_coords = {}
@@ -186,7 +149,7 @@ def main():
                     stops_coords[int(sid)] = (float(lat), float(lon), s_id)
                     writers["stops.txt"].writerow([s_id, s_name, f"{float(lat):.6f}", f"{float(lon):.6f}"])
 
-                # Route stops order + interpolated offsets
+                # Route stops order + offsets
                 route_stops = {}
                 i_rb = col("route", "bus_id")
                 i_rs = col("route", "busstop_id")
@@ -245,7 +208,7 @@ def main():
                     writers["routes.txt"].writerow([r_id, a_id, short_name, long_name, TTYPE_TO_GTFS.get(row[i_bt], 3)])
                     valid_routes.add(int(bid))
 
-                # Trips & stop_times (deduplicated)
+                # Trips
                 city_trips = 0
                 seen_city_trips = set()
                 i_tb = col("trip", "bus_id")
@@ -289,21 +252,62 @@ def main():
 
                 if city_trips > 0:
                     ok_cities += 1
-                print(f"[{idx_c}/{len(cities)}] {name} ({cid}): added {city_trips} trips")
-                time.sleep(0.2)
+                time.sleep(0.05)
         finally:
             for f in handles.values():
                 f.close()
 
-        print(f"Packing {output_zip}...")
-        with zipfile.ZipFile(output_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for name in gtfs_files:
-                zf.write(os.path.join(tmpdir, name), arcname=name)
+        if total_trips > 0:
+            print(f"[{tz_name}] Packing {output_zip} ({ok_cities} cities, {total_trips} trips)...")
+            with zipfile.ZipFile(output_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for name in gtfs_files:
+                    zf.write(os.path.join(tmpdir, name), arcname=name)
+            return output_zip
+        else:
+            print(f"[{tz_name}] No trips found, skipping zip generation.")
+            return None
 
-    print(f"\nDone! Saved to {output_zip}")
-    print(f"Cities with schedules: {ok_cities}, total trips: {total_trips}")
-    if failed_cities:
-        print(f"Failed ({len(failed_cities)}): {[x[1] for x in failed_cities]}")
+def main():
+    parser = argparse.ArgumentParser(description="Export static Bustime dumps to GTFS.")
+    parser.add_argument("--country", default="ru", help="Country code (default: ru)")
+    parser.add_argument("--timezone", default=None, help="Filter to specific timezone (e.g. Europe/Moscow)")
+    parser.add_argument("--group-by-tz", action="store_true", help="Generate one GTFS zip per timezone")
+    args = parser.parse_args()
+
+    country_code = args.country.lower().strip()
+    all_data = fetch_json(CITIES_URL)
+    country_block = all_data.get(country_code)
+    if not country_block:
+        raise SystemExit(f"Country '{country_code}' not found.")
+
+    feed_lang = country_block.get("language") or country_code
+    cities = [
+        c for c in country_block.get("cities", [])
+        if c.get("buses_count", 0) > 0 and c.get("stops_count", 0) > 0
+    ]
+
+    tz_groups = {}
+    for c in cities:
+        tz = c.get("timezone") or "UTC"
+        tz_groups.setdefault(tz, []).append(c)
+
+    print(f"Total cities in '{country_code}': {len(cities)} across {len(tz_groups)} timezones.")
+
+    if args.timezone:
+        if args.timezone not in tz_groups:
+            raise SystemExit(f"Timezone {args.timezone} not found.")
+        tz_slug = sanitize_slug(args.timezone.split('/')[-1])
+        out_name = f"bustime_{country_code}_{tz_slug}_gtfs.zip"
+        process_city_group(country_code, args.timezone, tz_groups[args.timezone], out_name, feed_lang)
+    elif args.group_by_tz:
+        for tz_name, group in sorted(tz_groups.items()):
+            tz_slug = sanitize_slug(tz_name.split('/')[-1])
+            out_name = f"bustime_{country_code}_{tz_slug}_gtfs.zip"
+            process_city_group(country_code, tz_name, group, out_name, feed_lang)
+    else:
+        # Default single bundle if not grouped
+        out_name = f"bustime_{country_code}_gtfs.zip"
+        process_city_group(country_code, "Europe/Moscow", cities, out_name, feed_lang)
 
 if __name__ == "__main__":
     main()
