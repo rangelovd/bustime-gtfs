@@ -1,0 +1,4 @@
+*.zip
+*.jar
+gtfs-validator/
+report_*/

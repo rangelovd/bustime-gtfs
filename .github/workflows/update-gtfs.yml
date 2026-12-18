@@ -1,0 +1,35 @@
+name: Update Bustime GTFS
+
+on:
+  schedule:
+    - cron: '0 3 * * 0' # weekly on Sunday at 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        country: [ru]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build GTFS for ${{ matrix.country }}
+        run: python3 build_gtfs.py --country ${{ matrix.country }}
+
+      - name: Publish Release Asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Bustime GTFS (latest)
+          files: bustime_${{ matrix.country }}_gtfs.zip
