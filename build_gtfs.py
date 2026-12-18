@@ -25,6 +25,11 @@ TTYPE_TO_GTFS = {
     7: 1,   # Subway
 }
 
+def clean_text(val):
+    if val is None:
+        return ""
+    return " ".join(str(val).splitlines()).strip()
+
 def haversine_km(lat1, lon1, lat2, lon2):
     R = 6371.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -160,8 +165,8 @@ def main():
                 agency_ids = set()
                 for pid, row in data.get("busprovider", {}).items():
                     a_id = f"{cid}_{pid}"
-                    a_name = row[col("busprovider", "name")] or f"Provider {pid}"
-                    a_url = row[col("busprovider", "www")] or "https://busti.me/"
+                    a_name = clean_text(row[col("busprovider", "name")]) or f"Provider {pid}"
+                    a_url = clean_text(row[col("busprovider", "www")]) or "https://busti.me/"
                     if not a_url.startswith("http"):
                         a_url = "https://" + a_url
                     writers["agency.txt"].writerow([a_id, a_name, a_url, tz])
@@ -172,7 +177,7 @@ def main():
                 # Stops
                 stops_coords = {}
                 for sid, row in data.get("nbusstop", {}).items():
-                    s_name = row[col("nbusstop", "name")] or f"Stop {sid}"
+                    s_name = clean_text(row[col("nbusstop", "name")]) or f"Stop {sid}"
                     lon = row[col("nbusstop", "point_x")]
                     lat = row[col("nbusstop", "point_y")]
                     if lat is None or lon is None:
@@ -232,8 +237,8 @@ def main():
                     a_id = f"{cid}_{row[i_bp]}" if row[i_bp] is not None else fallback_agency
                     if a_id not in agency_ids:
                         a_id = fallback_agency
-                    short_name = str(row[i_bn] or bid)
-                    long_name = str(row[i_bd] or "").replace("\n", " ").strip()
+                    short_name = clean_text(row[i_bn]) or str(bid)
+                    long_name = clean_text(row[i_bd])
                     if long_name == short_name:
                         long_name = ""
                     r_id = f"{cid}_{bid}"
