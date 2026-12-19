@@ -283,11 +283,21 @@ def process_city_group(country_code, tz_name, cities, output_zip, feed_lang):
                         seen_masks.add(mask)
                         writers["calendar.txt"].writerow([mask, *list(mask), start_date, end_date])
 
+                    # skip routes which time goes beyond gtfsclean limits
+                    try:
+                        h_s, m_s = int(start_time.split(":")[0]), int(start_time.split(":")[1])
+                        if h_s * 3600 + m_s * 60 + offsets[-1] >= 127 * 3600:
+                            continue
+                    except Exception:
+                        continue
+
+                    gtfs_dir = int(direction) if int(direction) in (0, 1) else 0
+
                     trip_id = f"{cid}_{bid}_{direction}_{mask}_{start_time.replace(':', '')}_{city_trips}"
                     sh_id = f"{cid}_{bid}_{direction}"
                     if sh_id not in valid_shapes:
                         sh_id = ""
-                    writers["trips.txt"].writerow([f"{cid}_{bid}", mask, trip_id, direction, sh_id])
+                    writers["trips.txt"].writerow([f"{cid}_{bid}", mask, trip_id, gtfs_dir, sh_id])
                     for seq, (sid, off) in enumerate(zip(ordered, offsets)):
                         t_str = add_seconds_to_gtfs_time(start_time, off)
                         writers["stop_times.txt"].writerow([trip_id, t_str, t_str, stops_coords[sid][2], seq])
