@@ -31,6 +31,20 @@ def clean_text(val):
         return ""
     return " ".join(str(val).splitlines()).strip()
 
+def clean_url(val):
+    s = clean_text(val)
+    if not s:
+        return "https://busti.me/"
+    if not s.startswith(("http://", "https://")):
+        s = "https://" + s
+    try:
+        s.encode("ascii")
+    except UnicodeEncodeError:
+        return "https://busti.me/"
+    if " " in s or "@" in s or "$" in s or "." not in s.split("://", 1)[1]:
+        return "https://busti.me/"
+    return s
+
 def haversine_km(lat1, lon1, lat2, lon2):
     R = 6371.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -129,9 +143,7 @@ def process_city_group(country_code, tz_name, cities, output_zip, feed_lang):
                 for pid, row in data.get("busprovider", {}).items():
                     a_id = f"{cid}_{pid}"
                     a_name = clean_text(row[col("busprovider", "name")]) or f"Provider {pid}"
-                    a_url = clean_text(row[col("busprovider", "www")]) or "https://busti.me/"
-                    if not a_url.startswith("http"):
-                        a_url = "https://" + a_url
+                    a_url = clean_url(row[col("busprovider", "www")])
                     writers["agency.txt"].writerow([a_id, a_name, a_url, tz_name])
                     agency_ids.add(a_id)
                 fallback_agency = f"{cid}_default"
@@ -144,6 +156,8 @@ def process_city_group(country_code, tz_name, cities, output_zip, feed_lang):
                     lon = row[col("nbusstop", "point_x")]
                     lat = row[col("nbusstop", "point_y")]
                     if lat is None or lon is None:
+                        continue
+                    if abs(float(lat)) < 0.1 and abs(float(lon)) < 0.1:
                         continue
                     s_id = f"{cid}_{sid}"
                     stops_coords[int(sid)] = (float(lat), float(lon), s_id)
@@ -187,7 +201,10 @@ def process_city_group(country_code, tz_name, cities, output_zip, feed_lang):
                         continue
                     sh_id = f"{cid}_{rl_key}"
                     valid_shapes.add(sh_id)
-                    for seq, (lon, lat) in enumerate(pts):
+                    valid_pts = [(lon, lat) for lon, lat in pts if not (abs(float(lat)) < 0.1 and abs(float(lon)) < 0.1)]
+                    if len(valid_pts) < 2:
+                        continue
+                    for seq, (lon, lat) in enumerate(valid_pts):
                         writers["shapes.txt"].writerow([sh_id, f"{float(lat):.6f}", f"{float(lon):.6f}", seq])
 
                 # Routes
@@ -221,7 +238,7 @@ def process_city_group(country_code, tz_name, cities, output_zip, feed_lang):
                     start_time = str(t[i_tt] or "").strip()
                     if bid not in valid_routes or not start_time or ":" not in start_time:
                         continue
-                    if len(mask) != 7 or any(ch not in "01" for ch in mask):
+                    if len(mask) != 7 or any(ch not in "01" for ch in mask) or mask == "0000000":
                         continue
                     key = (int(bid), int(direction))
                     if key not in route_offsets:
