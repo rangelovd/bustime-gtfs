@@ -8,6 +8,7 @@ import re
 import tempfile
 import time
 import urllib.request
+from urllib.parse import urlparse
 import zipfile
 from datetime import datetime, timedelta
 
@@ -31,19 +32,45 @@ def clean_text(val):
         return ""
     return " ".join(str(val).splitlines()).strip()
 
+FALLBACK_URL = "https://busti.me/"
+LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE)
+KNOWN_TLDS = {
+    "ru", "su", "com", "org", "net", "info", "biz", "me", "io", "pro",
+    "travel", "aero", "city", "site", "online", "tech", "store", "club",
+    "xn--p1ai", "xn--80adxhks", "xn--80asehdb", "xn--80aswg", "xn--p1acf",
+}
+
 def clean_url(val):
     s = clean_text(val)
     if not s:
-        return "https://busti.me/"
+        return FALLBACK_URL
     if not s.startswith(("http://", "https://")):
         s = "https://" + s
     try:
         s.encode("ascii")
     except UnicodeEncodeError:
-        return "https://busti.me/"
-    if " " in s or "@" in s or "$" in s or "." not in s.split("://", 1)[1]:
-        return "https://busti.me/"
+        return FALLBACK_URL
+    if any(ch.isspace() for ch in s):
+        return FALLBACK_URL
+    try:
+        parsed = urlparse(s)
+    except ValueError:
+        return FALLBACK_URL
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return FALLBACK_URL
+    if "@" in parsed.netloc or "$" in parsed.netloc:
+        return FALLBACK_URL
+    host = parsed.hostname or ""
+    if not host or "." not in host:
+        return FALLBACK_URL
+    labels = host.split(".")
+    if any(not LABEL_RE.match(lbl) for lbl in labels):
+        return FALLBACK_URL
+    tld = labels[-1].lower()
+    if tld not in KNOWN_TLDS and not (len(tld) == 2 and tld.isalpha()):
+        return FALLBACK_URL
     return s
+
 
 def haversine_km(lat1, lon1, lat2, lon2):
     R = 6371.0
